@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>heatmap — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: heatmap.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+</style></head>
+<body><div id="app"><div class="stage"><div class="label title">your peak hour</div>
+<canvas id="c"></canvas><button id="again">again</button></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* ════════════════ canvas helpers ════════════════ */
+function setupCanvas(cv){ /* parent size, ignores ancestor transforms */
+  const w=cv.parentElement.clientWidth,h=cv.parentElement.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+function fullCanvas(cv){const app=document.getElementById('app');
+  const w=app.clientWidth,h=app.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+/* placeholder tile art — swap for real imagery (exact 3:2, never squash) */
+function placeholderTile(i){
+  const c=document.createElement('canvas');c.width=240;c.height=160;
+  const g=c.getContext('2d');
+  const hues=[['#1a2436','#2ee6c8'],['#2a1a2e','#ff5ca8'],['#14251c','#b6f34a'],
+              ['#2b1d12','#ff7300'],['#1c1a33','#b79bff'],['#0f2530','#2ee2ff']];
+  const[bg,acc]=hues[i%hues.length];
+  g.fillStyle=bg;g.fillRect(0,0,240,160);
+  g.strokeStyle='rgba(242,242,240,.07)';
+  for(let x=0;x<240;x+=20){g.beginPath();g.moveTo(x,0);g.lineTo(x,160);g.stroke();}
+  for(let y=0;y<160;y+=20){g.beginPath();g.moveTo(0,y);g.lineTo(240,y);g.stroke();}
+  let s=i*37+11;const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647;};
+  g.strokeStyle=acc;g.lineWidth=4;g.lineJoin='round';g.lineCap='round';
+  g.shadowColor=acc;g.shadowBlur=8;g.beginPath();
+  let x=20+rnd()*40,y=120-rnd()*30;g.moveTo(x,y);
+  for(let k=0;k<5;k++){x+=30+rnd()*30;y=Math.max(20,Math.min(140,y+(rnd()-.5)*70));g.lineTo(x,y);}
+  g.stroke();return c;}
+
+function hexRgb(h){return[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];}
+function lerpColor(stops,t){ /* cyclic + smoothstep: no hard wrap switch */
+  const x=((t%1)+1)%1*stops.length,i=Math.floor(x)%stops.length,f0=x-Math.floor(x),f=f0*f0*(3-2*f0);
+  const a=hexRgb(stops[i]),b=hexRgb(stops[(i+1)%stops.length]);
+  return a.map((v,k)=>Math.round(v+(b[k]-v)*f));}
+const Heatmap={ /* grid: rows × cols of 0..1, rowLabels/colLabels */
+  run(cv,{grid,rowLabels=[],colLabels=[],color='#b6f34a',cellH=15}={}){
+    const rows=grid.length,cols=grid[0].length,labW=46;
+    const w=labW+cols*15,h=rows*(cellH+4.2)+22;
+    cv.width=w*DPR;cv.height=h*DPR;cv.style.width=w+'px';cv.style.height=h+'px';
+    const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+    const[r,gr,b]=hexRgb(color);
+    runJob('heat'+cv.id,1900,t=>{
+      g.clearRect(0,0,w,h);g.font='600 11.5px "Plus Jakarta Sans"';
+      grid.forEach((row,j)=>{g.fillStyle='rgba(242,242,240,.72)';g.textAlign='right';
+        if(rowLabels[j])g.fillText(rowLabels[j],labW-8,j*(cellH+4.2)+cellH-3);
+        row.forEach((v,i)=>{const e=easeOut(clamp01((t*1900-(i+j)*36)/500));
+          g.fillStyle=`rgba(${r},${gr},${b},${(.07+.93*v)*e})`;
+          const x=labW+i*15,y=j*(cellH+4.2);
+          g.beginPath();g.roundRect(x,y,11.5,cellH,3);g.fill();});});
+      g.fillStyle='rgba(242,242,240,.72)';g.textAlign='center';
+      colLabels.forEach((L,i)=>{if(L)g.fillText(L,labW+i*15+5.75,h-4);});});}};
+const grid=Array.from({length:7},(_,r)=>Array.from({length:12},(_,c)=>
+  Math.max(0,Math.min(1,Math.exp(-((c-9)**2)/6)*(.5+.5*Math.sin(r*1.3+c*.4))+(r===3&&c===9?.4:0)))));
+const run=()=>Heatmap.run(document.getElementById('c'),{grid,
+  rowLabels:['MON','TUE','WED','THU','FRI','SAT','SUN'],
+  colLabels:['6a','','','','12p','','','','6p','','','11p'],color:'#b6f34a'});
+run();document.getElementById('again').onclick=run;
+
+</script></body></html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>motion — Dot Matrix element</title>
+<!-- Standalone element demo. Spec: ../DESIGN.md · Overview: motion.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+</style></head>
+<body><div id="app"><div class="stage"><div class="label title">motion</div>
+<canvas id="c" width="640" height="640" style="width:320px;height:320px"></canvas>
+<p class="sub">spring chase (k=20) vs rigid attach. move pointer / tap to move target.</p></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+function springStep(cam,target,dt,k){
+  const c=2*Math.sqrt(k);
+  for(const key of['x','y','logSpan']){const v='v'+key;
+    cam[v]+=((target[key]-cam[key])*k-cam[v]*c)*dt;cam[key]+=cam[v]*dt;}}
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+let target={x:320,y:320},cam={x:80,y:80,vx:0,vy:0},last=performance.now();
+cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();
+  target={x:(e.clientX-r.left)*2,y:(e.clientY-r.top)*2};});
+runJob('motion',Infinity,()=>{const now=performance.now();
+  const dt=Math.min(.05,(now-last)/1000);last=now;
+  springStep(cam,target,dt,20);
+  g.clearRect(0,0,640,640);
+  g.fillStyle='rgba(242,242,240,.35)';g.beginPath();g.arc(target.x,target.y,10,0,TAU);g.fill();
+  g.strokeStyle='#ff7300';g.lineWidth=3;g.beginPath();g.arc(cam.x,cam.y,26,0,TAU);g.stroke();
+  g.fillStyle='#ff7300';g.beginPath();g.arc(cam.x,cam.y,6,0,TAU);g.fill();});
+
+</script></body></html>

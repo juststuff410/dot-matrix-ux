@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>intro-lattice — Dot Matrix element</title>
+<!-- Standalone element demo. Spec: ../DESIGN.md · Overview: intro-lattice.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+#introCanvas{position:absolute;inset:0;width:100%;height:100%}.stage{z-index:2;pointer-events:none}</style></head>
+<body><div id="app"><canvas id="introCanvas"></canvas>
+<div class="stage"><div class="label title">intro lattice</div>
+<p class="sub">diagonal thumbnail stream, title zone kept clear.</p></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* ════════════════ canvas helpers ════════════════ */
+function setupCanvas(cv){ /* parent size, ignores ancestor transforms */
+  const w=cv.parentElement.clientWidth,h=cv.parentElement.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+function fullCanvas(cv){const app=document.getElementById('app');
+  const w=app.clientWidth,h=app.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+/* placeholder tile art — swap for real imagery (exact 3:2, never squash) */
+function placeholderTile(i){
+  const c=document.createElement('canvas');c.width=240;c.height=160;
+  const g=c.getContext('2d');
+  const hues=[['#1a2436','#2ee6c8'],['#2a1a2e','#ff5ca8'],['#14251c','#b6f34a'],
+              ['#2b1d12','#ff7300'],['#1c1a33','#b79bff'],['#0f2530','#2ee2ff']];
+  const[bg,acc]=hues[i%hues.length];
+  g.fillStyle=bg;g.fillRect(0,0,240,160);
+  g.strokeStyle='rgba(242,242,240,.07)';
+  for(let x=0;x<240;x+=20){g.beginPath();g.moveTo(x,0);g.lineTo(x,160);g.stroke();}
+  for(let y=0;y<160;y+=20){g.beginPath();g.moveTo(0,y);g.lineTo(240,y);g.stroke();}
+  let s=i*37+11;const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647;};
+  g.strokeStyle=acc;g.lineWidth=4;g.lineJoin='round';g.lineCap='round';
+  g.shadowColor=acc;g.shadowBlur=8;g.beginPath();
+  let x=20+rnd()*40,y=120-rnd()*30;g.moveTo(x,y);
+  for(let k=0;k<5;k++){x+=30+rnd()*30;y=Math.max(20,Math.min(140,y+(rnd()-.5)*70));g.lineTo(x,y);}
+  g.stroke();return c;}
+
+/* ════════════════ Vortex — thumbnail rings  ═══
+   Usage: Vortex.run(canvasEl, {images:[...]})  // images: canvas/img, 3:2
+   2 medium-large rings (gradient shows), brightness falloff, tunnel
+   tilt, staggered entrance, slow spin, drag-to-spin in app. */
+let suppressClick=false;
+const Vortex={run(cv,{images,rings=[{r:148,n:12,tw:96,b:1},{r:228,n:16,tw:112,b:.5}],
+    cyFrac=.47,spin=.132}={}){
+  const{g,w,h}=fullCanvas(cv),cx=w/2,cy=h*cyFrac,tiles=[];
+  rings.forEach((ring,j)=>{for(let i=0;i<ring.n;i++)
+    tiles.push({ring,j,a:i/ring.n*TAU+j*.16,img:images[(i+j*7)%images.length]});});
+  let dragRot=window.__vortexRot||0,vel=0,dragging=false,lastAng=0,moved=0;
+  const angOf=e=>{const r=cv.getBoundingClientRect();
+    return Math.atan2(e.clientY-(r.top+cy*(r.height/h)),e.clientX-(r.left+cx*(r.width/w)));};
+  cv.onpointerdown=e=>{dragging=true;moved=0;lastAng=angOf(e);vel=0;};
+  cv.onpointermove=e=>{if(!dragging)return;const a=angOf(e);
+    const d=Math.atan2(Math.sin(a-lastAng),Math.cos(a-lastAng));
+    dragRot+=d;vel=d;moved+=Math.abs(d);lastAng=a;window.__vortexRot=dragRot;};
+  const end=()=>{if(dragging&&moved>.12)suppressClick=true;dragging=false;};
+  cv.onpointerup=end;cv.onpointercancel=end;
+  cv.ontouchend=e=>{if(moved>.12)e.stopPropagation();};
+  runJob('vortex',Infinity,(t,elapsed)=>{
+    if(!dragging){dragRot+=vel*.45;vel*=.92;window.__vortexRot=dragRot;}
+    const rot=elapsed/1000*spin+dragRot;
+    g.clearRect(0,0,w,h);
+    for(let j=rings.length-1;j>=0;j--){const ring=rings[j];
+      const e=1-Math.pow(1-clamp01((elapsed-j*220)/1100),3);
+      if(e<=0)continue;
+      for(const tile of tiles){if(tile.j!==j)continue;
+        const a=tile.a+rot-(1-e)*.35;
+        const x=cx+Math.cos(a)*ring.r,y=cy+Math.sin(a)*ring.r*1.08;
+        const tw=ring.tw*(1+(1-e)*.4),th=tw*2/3;
+        g.save();g.translate(x,y);g.rotate(a+.5);g.transform(.88,.10,0,1,0,0);
+        g.globalAlpha=e*ring.b;
+        g.shadowColor='rgba(0,0,0,.55)';g.shadowBlur=10;g.shadowOffsetY=5;
+        g.drawImage(tile.img,-tw/2,-th/2,tw,th);
+        g.shadowBlur=0;g.shadowOffsetY=0;
+        g.strokeStyle='rgba(242,242,240,.20)';g.lineWidth=1;
+        g.strokeRect(-tw/2+.5,-th/2+.5,tw-1,th-1);g.restore();}}
+    const grad=g.createRadialGradient(cx,cy,30,cx,cy,195);
+    grad.addColorStop(0,'rgba(10,10,12,.72)');grad.addColorStop(1,'rgba(10,10,12,0)');
+    g.fillStyle=grad;g.fillRect(0,0,w,h);});}};
+/* intro lattice: diagonal thumbnail stream, title zone kept clear */
+function introLattice(cv,images){
+  const{g,w,h}=fullCanvas(cv),TW=138,TH=92,GX=158,GY=118,ROT=-.42;
+  const cos=Math.cos(ROT),sin=Math.sin(ROT),pts=[];let idx=0;
+  for(let row=-4;row<10;row++)for(let col=-3;col<6;col++){
+    pts.push({lx:col*GX+(row%2?GX/2:0),ly:row*GY,img:images[idx%images.length],
+      depth:.45+.55*((idx*37)%10)/9,delay:(idx%9)*90});idx++;}
+  runJob('introLattice',Infinity,(t,elapsed)=>{
+    const drift=(elapsed/1000*14)%GY;g.clearRect(0,0,w,h);
+    for(const p of pts){const lx=p.lx-drift*.55,ly=p.ly-drift;
+      const x=w/2+lx*cos-ly*sin,y=h/2+lx*sin+ly*cos;
+      if(x<-TW||x>w+TW||y<-TH||y>h+TH)continue;
+      const dc=Math.hypot((x-w/2)/(w*.62),(y-h/2)/(h*.40));
+      const clearF=clamp01((dc-.52)/.26);if(clearF<=0)continue;
+      g.save();g.translate(x,y);g.rotate(ROT);
+      g.globalAlpha=p.depth*clearF*easeOut(clamp01((elapsed-p.delay)/800));
+      g.shadowColor='rgba(0,0,0,.55)';g.shadowBlur=18;g.shadowOffsetY=8;
+      g.drawImage(p.img,-TW/2,-TH/2,TW,TH);
+      g.shadowBlur=0;g.shadowOffsetY=0;
+      g.strokeStyle='rgba(242,242,240,.20)';g.lineWidth=1;
+      g.strokeRect(-TW/2+.5,-TH/2+.5,TW-1,TH-1);g.restore();}
+    const grad=g.createRadialGradient(w/2,h/2,40,w/2,h/2,h*.46);
+    grad.addColorStop(0,'rgba(10,10,12,.74)');grad.addColorStop(1,'rgba(10,10,12,.16)');
+    g.fillStyle=grad;g.fillRect(0,0,w,h);});}
+
+const TILES=Array.from({length:12},(_,i)=>placeholderTile(i));
+introLattice(document.getElementById('introCanvas'),TILES);
+
+</script></body></html>

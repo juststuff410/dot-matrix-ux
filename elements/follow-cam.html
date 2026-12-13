@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>follow-cam — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: follow-cam.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+.squirclewrap{position:relative;width:min(84cqw,340px,46cqh);aspect-ratio:1;border-radius:18px;
+overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.5);background:#0d0d12}
+.squirclewrap canvas{display:block;width:100%;height:100%}
+.attrib{position:absolute;left:6px;bottom:4px;z-index:6;font-size:8px;font-weight:600;
+color:rgba(242,242,240,.55);text-shadow:0 1px 6px rgba(0,0,0,.9)}</style></head>
+<body><div id="app"><div class="stage"><div class="label title">your longest one</div>
+<div class="squirclewrap"><canvas id="map"></canvas>
+<div class="attrib">imagery © provider</div></div>
+<p class="sub">spring gimbal follow, ease-out landing, still hold.</p>
+<button id="again">follow again</button></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* ════════════════ canvas helpers ════════════════ */
+function setupCanvas(cv){ /* parent size, ignores ancestor transforms */
+  const w=cv.parentElement.clientWidth,h=cv.parentElement.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+function fullCanvas(cv){const app=document.getElementById('app');
+  const w=app.clientWidth,h=app.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+/* placeholder tile art — swap for real imagery (exact 3:2, never squash) */
+function placeholderTile(i){
+  const c=document.createElement('canvas');c.width=240;c.height=160;
+  const g=c.getContext('2d');
+  const hues=[['#1a2436','#2ee6c8'],['#2a1a2e','#ff5ca8'],['#14251c','#b6f34a'],
+              ['#2b1d12','#ff7300'],['#1c1a33','#b79bff'],['#0f2530','#2ee2ff']];
+  const[bg,acc]=hues[i%hues.length];
+  g.fillStyle=bg;g.fillRect(0,0,240,160);
+  g.strokeStyle='rgba(242,242,240,.07)';
+  for(let x=0;x<240;x+=20){g.beginPath();g.moveTo(x,0);g.lineTo(x,160);g.stroke();}
+  for(let y=0;y<160;y+=20){g.beginPath();g.moveTo(0,y);g.lineTo(240,y);g.stroke();}
+  let s=i*37+11;const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647;};
+  g.strokeStyle=acc;g.lineWidth=4;g.lineJoin='round';g.lineCap='round';
+  g.shadowColor=acc;g.shadowBlur=8;g.beginPath();
+  let x=20+rnd()*40,y=120-rnd()*30;g.moveTo(x,y);
+  for(let k=0;k<5;k++){x+=30+rnd()*30;y=Math.max(20,Math.min(140,y+(rnd()-.5)*70));g.lineTo(x,y);}
+  g.stroke();return c;}
+
+/* ════════════════ RouteMap — satellite + routes + camera ═══════════
+   Normalized world coords [x,y] in 0..1 (y down). For real geo, project
+   lon/lat → world once (Web Mercator) and pass the same shapes.
+   Backdrop: pass `backdrop(g,proj,w,h,span)` drawing your imagery, or
+   omit for the procedural placeholder terrain.
+   Camera: PRECOMPUTED keyframes (cumulative extent, look-ahead span,
+   monotonic, smoothed) chased by a critically-damped spring (k=20).
+   Routes reveal ONLY when driven — never faint future outlines. */
+function springStep(cam,target,dt,k){
+  const c=2*Math.sqrt(k);
+  for(const key of['x','y','logSpan']){const v='v'+key;
+    cam[v]+=((target[key]-cam[key])*k-cam[v]*c)*dt;cam[key]+=cam[v]*dt;}}
+function strokePath(g,P,frac,color,width,alpha,glow){
+  if(P.length<2)return null;
+  const seg=[];let total=0;
+  for(let i=1;i<P.length;i++){const d=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]);
+    seg.push(d);total+=d;}
+  let remain=total*clamp01(frac),head=P[0];
+  g.strokeStyle=color;g.lineWidth=width;g.lineJoin='round';g.lineCap='round';
+  g.globalAlpha=alpha;g.shadowColor=color;g.shadowBlur=glow?width*2.2:0;
+  g.beginPath();g.moveTo(P[0][0],P[0][1]);
+  for(let i=1;i<P.length;i++){const d=seg[i-1];
+    if(remain>=d){g.lineTo(P[i][0],P[i][1]);head=P[i];remain-=d;}
+    else{const t=d?remain/d:0;
+      head=[P[i-1][0]+(P[i][0]-P[i-1][0])*t,P[i-1][1]+(P[i][1]-P[i-1][1])*t];
+      g.lineTo(head[0],head[1]);break;}}
+  g.stroke();g.globalAlpha=1;g.shadowBlur=0;return head;}
+function placeholderTerrain(g,proj,w,h){
+  g.fillStyle='#10141c';g.fillRect(0,0,w,h);
+  g.strokeStyle='rgba(242,242,240,.05)';g.lineWidth=1;
+  for(let i=0;i<=10;i++){const[x0,y0]=proj(i/10,0),[x1,y1]=proj(i/10,1);
+    g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke();
+    const[a0,b0]=proj(0,i/10),[a1,b1]=proj(1,i/10);
+    g.beginPath();g.moveTo(a0,b0);g.lineTo(a1,b1);g.stroke();}}
+const RouteMap={
+  /* routes: [{pts:[[x,y],...],color}], labels:[{name,x,y,minSpan,maxSpan}] */
+  reveal(cv,{routes,labels=[],backdrop=null,dur=6800,revealFrac=.80,onCount=null}={}){
+    const{g,w,h}=setupCanvas(cv);
+    /* precompute camera keyframes: cumulative extent + look-ahead */
+    let bb=null;const need=[],centers=[];
+    for(const r of routes){
+      let x0=1,y0=1,x1=0,y1=0;
+      for(const p of r.pts){x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);
+        x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1]);}
+      bb=bb?{x0:Math.min(bb.x0,x0),y0:Math.min(bb.y0,y0),
+             x1:Math.max(bb.x1,x1),y1:Math.max(bb.y1,y1)}:{x0,y0,x1,y1};
+      need.push(Math.max(bb.x1-bb.x0,(bb.y1-bb.y0)*w/h)*1.25);
+      centers.push([(bb.x0+bb.x1)/2,(bb.y0+bb.y1)/2]);}
+    const span=new Array(routes.length);let runMax=0;
+    for(let i=routes.length-1;i>=0;i--){ /* backward max-filter = pre-zoom */
+      runMax=Math.max(runMax*Math.pow(.86,1),need[i]);span[i]=Math.max(runMax,.03);}
+    for(let p=0;p<6;p++)for(let i=1;i<centers.length-1;i++)
+      centers[i]=[(centers[i-1][0]+2*centers[i][0]+centers[i+1][0])/4,
+                  (centers[i-1][1]+2*centers[i][1]+centers[i+1][1])/4];
+    const cam={x:centers[0][0],y:centers[0][1],logSpan:Math.log(span[0]),
+               vx:0,vy:0,vlogSpan:0};
+    let prevElapsed=0;
+    runJob('map'+cv.id,dur+400,(t,elapsed)=>{
+      const dt=Math.min(.05,Math.max(.001,(elapsed-prevElapsed)/1000));prevElapsed=elapsed;
+      const rt=Math.min(1,t/revealFrac);
+      const exact=routes.length*(.35*Math.pow(rt,1.55)+.65*smoother(rt));
+      const fullN=Math.min(routes.length,Math.floor(exact));
+      const fi=Math.max(0,Math.min(routes.length-1.001,exact));
+      const i0=Math.floor(fi),fr=fi-i0,i1=Math.min(routes.length-1,i0+1);
+      springStep(cam,{x:centers[i0][0]+(centers[i1][0]-centers[i0][0])*fr,
+                      y:centers[i0][1]+(centers[i1][1]-centers[i0][1])*fr,
+                      logSpan:Math.log(span[i0])+(Math.log(span[i1])-Math.log(span[i0]))*fr},dt,20);
+      const S=w/Math.exp(cam.logSpan);
+      const proj=(x,y)=>[w/2+(x-cam.x)*S,h/2+(y-cam.y)*S];
+      (backdrop||placeholderTerrain)(g,proj,w,h,Math.exp(cam.logSpan));
+      /* city labels UNDER routes, stable span bands, letterspaced */
+      g.font='600 9.5px "Plus Jakarta Sans"';g.textAlign='center';
+      for(const L of labels){const sp=Math.exp(cam.logSpan);
+        if(sp<L.minSpan||sp>L.maxSpan)continue;
+        const[x,y]=proj(L.x,L.y);if(x<0||x>w||y<0||y>h)continue;
+        g.fillStyle='rgba(242,242,240,.8)';
+        g.shadowColor='rgba(0,0,0,.9)';g.shadowBlur=4;
+        g.fillText(L.name.toUpperCase().split('').join(' '),x,y-8);g.shadowBlur=0;}
+      const thick=clamp01((cam.logSpan-Math.log(.16))/(Math.log(span[routes.length-1])-.16));
+      for(let i=0;i<fullN;i++)
+        strokePath(g,routes[i].pts.map(p=>proj(p[0],p[1])),1,
+          routes[i].color||'#ffb066',1.6+1.6*thick,.85,false);
+      if(fullN<routes.length){
+        const head=strokePath(g,routes[fullN].pts.map(p=>proj(p[0],p[1])),
+          exact-fullN,'#ffb066',2.6+2*thick,1,true);
+        if(head){g.fillStyle='#fff';g.beginPath();g.arc(head[0],head[1],3.4,0,TAU);g.fill();}}
+      if(onCount)onCount(Math.min(routes.length,fullN+(exact>fullN?1:0)),routes.length);});},
+  /* record follow-cam: spring chase (k 42→16), ease-out landing + hold */
+  follow(cv,{pts,color='#ff7300',backdrop=null,drawMs=2690,pullMs=3550}={}){
+    const{g,w,h}=setupCanvas(cv);
+    let x0=1,y0=1,x1=0,y1=0;
+    for(const p of pts){x0=Math.min(x0,p[0]);y0=Math.min(y0,p[1]);
+      x1=Math.max(x1,p[0]);y1=Math.max(y1,p[1]);}
+    const C=[(x0+x1)/2,(y0+y1)/2];
+    const fullSpan=Math.max(x1-x0,(y1-y0)*w/h)*1.18,followSpan=fullSpan*.42;
+    const cam={x:pts[0][0],y:pts[0][1],logSpan:Math.log(followSpan),vx:0,vy:0,vlogSpan:0};
+    let prevElapsed=0;
+    const headAt=frac=>{const P=pts;let total=0;const seg=[];
+      for(let i=1;i<P.length;i++){const d=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]);
+        seg.push(d);total+=d;}
+      let remain=total*frac;
+      for(let i=1;i<P.length;i++){if(remain>=seg[i-1])remain-=seg[i-1];
+        else{const t=seg[i-1]?remain/seg[i-1]:0;
+          return[P[i-1][0]+(P[i][0]-P[i-1][0])*t,P[i-1][1]+(P[i][1]-P[i-1][1])*t];}}
+      return P[P.length-1];};
+    runJob('follow'+cv.id,pullMs+1900,(t,elapsed)=>{
+      const dt=Math.min(.05,Math.max(.001,(elapsed-prevElapsed)/1000));prevElapsed=elapsed;
+      const p=smoother(elapsed/drawMs),pull=smoother((elapsed-1920)/(pullMs-1920));
+      const head=headAt(p);
+      springStep(cam,{x:head[0]+(C[0]-head[0])*pull,
+                      y:head[1]+(C[1]-head[1])*pull,
+                      logSpan:Math.log(followSpan)+(Math.log(fullSpan)-Math.log(followSpan))*pull},
+                 dt,42-26*pull); /* stiffness eases: no momentum death */
+      const S=w/Math.exp(cam.logSpan);
+      const proj=(x,y)=>[w/2+(x-cam.x)*S,h/2+(y-cam.y)*S];
+      (backdrop||placeholderTerrain)(g,proj,w,h,Math.exp(cam.logSpan));
+      const hp=strokePath(g,pts.map(q=>proj(q[0],q[1])),p,color,3,1,true);
+      if(hp&&p<1){g.fillStyle='#fff';g.beginPath();g.arc(hp[0],hp[1],3.6,0,TAU);g.fill();}});}
+};
+
+function demoRoute(seed,x0,y0,x1,y1){let s=seed;const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647;};
+  const pts=[];for(let i=0;i<=40;i++){const t=i/40;
+    pts.push([x0+(x1-x0)*t+Math.sin(t*9+seed)*.012*(rnd()-.2),
+              y0+(y1-y0)*t+Math.cos(t*7+seed)*.012*(rnd()-.2)]);}return pts;}
+const ROUTE_COLORS=['#ffb066','#2ee6c8','#ff5ca8','#b79bff','#2ee2ff','#b6f34a'];
+
+const run=()=>RouteMap.follow(document.getElementById('map'),
+  {pts:demoRoute(11,.85,.8,.12,.25),color:'#ff7300'});
+run();document.getElementById('again').onclick=run;
+
+</script></body></html>

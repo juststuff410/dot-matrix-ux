@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>story-engine — Dot Matrix element</title>
+<!-- Standalone element demo. Spec: ../DESIGN.md · Overview: story-engine.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+#progress{position:absolute;top:12px;left:16px;right:16px;display:flex;gap:4px;z-index:80}
+#progress .seg{flex:1;height:3.5px;border-radius:3px;background:rgba(242,242,240,.18);overflow:hidden}
+#progress .seg i{display:block;height:100%;width:0;background:#fff;border-radius:3px}
+#progress .seg.done i{width:100%}
+.card{position:absolute;inset:0;opacity:0;pointer-events:none;transform:translateX(26px);
+transition:opacity .45s ease,transform .45s cubic-bezier(.22,1,.36,1);overflow:hidden}
+.card.active{opacity:1;pointer-events:auto;transform:none;z-index:2}
+.card.before{transform:translateX(-26px)}
+.card .inner{position:absolute;inset:0;padding:66px 34px 74px;display:flex;flex-direction:column;
+align-items:center;justify-content:center;text-align:center;gap:18px}
+.rise{opacity:0}.card.active .rise{animation:rise .85s cubic-bezier(.22,1,.36,1) forwards;animation-delay:var(--d,0s)}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:translateY(0)}}
+#hint{position:absolute;left:0;right:0;bottom:52px;z-index:55;text-align:center;font-weight:700;
+font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:var(--dim);pointer-events:none}</style></head>
+<body><div id="app"><div id="progress"></div>
+<section class="card" id="c1" data-hold="4000"><div class="inner">
+<div class="label title rise">card one</div><p class="sub rise" style="--d:.15s">tap right side / swipe / arrow keys. tap left to go back.</p></div></section>
+<section class="card" id="c2" data-hold="3000"><div class="inner">
+<div class="label title rise">card two</div><p class="sub rise" style="--d:.15s">data-hold drives the story bar.</p></div></section>
+<section class="card" id="c3" data-hold="5000"><div class="inner">
+<div class="label title rise">card three</div><p class="sub rise" style="--d:.15s">one shared HOLDS schedule: bars + video advance can't drift.</p></div></section>
+<div id="hint">tap →</div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* ═══ Story engine: cards + holds + bars + nav ═══
+   Cards declare data-hold (ms). CARD_INIT wires one line per card.
+   ?video = auto-advance on the same HOLDS schedule. */
+const VIDEO_MODE=location.search.includes('video');
+const cards=[...document.querySelectorAll('.card')];
+const HOLDS=cards.map(c=>+c.dataset.hold||4500);
+const progress=document.getElementById('progress');
+cards.forEach(()=>{const s=document.createElement('div');s.className='seg';
+  s.innerHTML='<i></i>';progress.appendChild(s);});
+const segs=[...progress.children];let cur=0;
+const CARD_INIT={ /* one line per card: wire your components here */
+  c1:()=>{}, c2:()=>{}, c3:()=>{},
+};
+function show(n,dir=1){cur=Math.max(0,Math.min(cards.length-1,n));
+  stopJobs();
+  cards.forEach((c,i)=>{c.classList.toggle('active',i===cur);
+    c.classList.toggle('before',i<cur);});
+  segs.forEach((s,i)=>{s.classList.toggle('done',i<cur);
+    s.querySelector('i').style.width=i<cur?'100%':'0';});
+  const fill=segs[cur].querySelector('i');
+  runJob('bar',HOLDS[cur],t=>{fill.style.width=(t*100)+'%';});
+  const init=CARD_INIT[cards[cur].id];if(init)init(cards[cur]);
+}
+const app=document.getElementById('app');let touchX=null;
+app.addEventListener('click',e=>{if(e.target.closest('button'))return;
+  const r=app.getBoundingClientRect();
+  show(cur+((e.clientX-r.left)/r.width<.3?-1:1),1);});
+app.addEventListener('touchstart',e=>touchX=e.touches[0].clientX,{passive:true});
+app.addEventListener('touchend',e=>{if(touchX==null)return;
+  const dx=e.changedTouches[0].clientX-touchX;touchX=null;
+  if(Math.abs(dx)>42)show(cur+(dx<0?1:-1),dx<0?1:-1);},{passive:true});
+addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'||e.key===' ')show(cur+1,1);
+  if(e.key==='ArrowLeft')show(cur-1,-1);});
+if(VIDEO_MODE){let t=0;const at=HOLDS.map(h=>{const s=t;t+=h;return s;});
+  at.forEach((ms,i)=>setTimeout(()=>show(i,1),ms));}
+show(0);
+
+</script></body></html>

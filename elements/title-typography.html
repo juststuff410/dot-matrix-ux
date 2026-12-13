@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>title-typography — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: title-typography.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+.hero-title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;font-style:italic;
+font-size:clamp(58px,17.5cqw,86px);line-height:.95;letter-spacing:-.01em}
+.grad{background:linear-gradient(92deg,#ff7300,#ff5ca8 38%,#b79bff 68%,#2ee2ff);
+-webkit-background-clip:text;background-clip:text;color:transparent;
+padding:0 .2em 0 .06em;margin:0 -.2em 0 -.06em}
+.narr{font-size:clamp(23px,6.6cqw,30px);font-weight:600;line-height:1.45;max-width:300px}
+.unit{font-size:21px;font-weight:800}</style></head>
+<body><div id="app"><div class="stage">
+<div class="hero-title">YOUR YEAR<br><span class="grad">IN REVIEW</span></div>
+<div class="label title">your longest drive</div>
+<div class="narr">narration sits plain and readable on the dot field.</div>
+<div><div class="unit">36</div><div class="unit">units</div></div>
+<p class="sub">one title style everywhere; italic gradient needs overhang room or the S shears.</p>
+</div></div>
+<script>
+/* CSS-only element — see title-typography.md for the scale. */
+</script></body></html>

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>story-bars — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: story-bars.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+#progress{position:absolute;top:12px;left:16px;right:16px;display:flex;gap:4px;z-index:80}
+#progress .seg{flex:1;height:3.5px;border-radius:3px;background:rgba(242,242,240,.18);overflow:hidden}
+#progress .seg i{display:block;height:100%;width:0;background:#fff;border-radius:3px}
+#progress .seg.done i{width:100%}</style></head>
+<body><div id="app"><div id="progress"></div>
+<div class="stage"><div class="label title" id="card">card 1 / 5</div>
+<p class="sub">current segment fills continuously across the whole card duration.</p></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* one shared HOLDS array drives bar fill + auto-advance: they can't drift */
+const HOLDS=[3000,4200,2600,5000,3600];
+const progress=document.getElementById('progress');
+HOLDS.forEach(()=>{const s=document.createElement('div');s.className='seg';
+  s.innerHTML='<i></i>';progress.appendChild(s);});
+const segs=[...progress.children];let cur=0;
+function show(n){cur=n;
+  segs.forEach((s,i)=>{s.classList.toggle('done',i<n);
+    if(i!==n)s.firstChild.style.width=i<n?'100%':'0';});
+  document.getElementById('card').textContent='card '+(n+1)+' / '+HOLDS.length;
+  runJob('bar',HOLDS[n],t=>{segs[n].firstChild.style.width=(t*100)+'%';
+    if(t>=1&&n<HOLDS.length-1)show(n+1);});
+}
+show(0);
+
+</script></body></html>

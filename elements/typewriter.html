@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>typewriter — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: typewriter.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+.cursor{position:absolute;left:0;top:0;border-radius:2px;background:var(--ink);opacity:0;pointer-events:none;z-index:3}
+.cursor.waiting{animation:blinkHard 1.06s steps(1,end) infinite}
+.cursor.typing{opacity:1;animation:none}
+.cursor.done{opacity:0!important;animation:none}
+@keyframes blinkHard{0%,72%{opacity:1}73%,100%{opacity:0}}
+.typewrap{position:relative}.typewrap .ch{opacity:0}
+.typewrap .word{display:inline-block;white-space:nowrap}.typewrap .ch.on{opacity:1}
+.line{font-size:clamp(23px,6.6cqw,30px);font-weight:600;line-height:1.45;max-width:300px;min-height:88px}
+.line .hl{color:var(--orange);font-weight:700}</style></head>
+<body><div id="app"><div class="stage"><div class="typewrap"><span class="line" id="line"></span><span class="cursor" id="cur"></span></div>
+<button id="again">type again</button></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* ════════════════ Typewriter ════════════════
+   Usage: Typewriter.run(spanEl, 'text', {cursor:cursorEl, cps:17, delay:350})
+          parts for highlights: [['plain ',0],['hot',1]] (.hl class)
+   Cursor: independent abs element, text pre-laid as invisible spans
+   (zero layout shift), SOLID while typing, hard blink idle only,
+   integer-px placement, scale-aware (video stage ×2.769). */
+const Typewriter={
+  run(el,parts,{cps=17,delay=0,cursor=null,endMode='blink'}={}){
+    if(typeof parts==='string')parts=[[parts,0]];
+    el.innerHTML=parts.map(([txt,hl])=>txt.split(' ').map((wd,wi,arr)=>
+      (wd?'<span class="word">'+[...wd].map(ch=>`<span class="ch${hl?' hl':''}">${ch}</span>`).join('')+'</span>':'')
+      +(wi<arr.length-1?' ':'')).join('')).join('');
+    const text=parts.map(p=>p[0]).join('');
+    const spans=[...el.querySelectorAll('.ch')],wrap=el.parentElement;
+    const fs=parseFloat(getComputedStyle(el).fontSize),cw=Math.max(3,fs*.16);
+    if(cursor){cursor.style.width=cw.toFixed(1)+'px';
+      cursor.style.height=(fs*1.02).toFixed(1)+'px';
+      cursor.classList.remove('done','typing');cursor.classList.add('waiting');
+      if(delay>600)cursor.classList.add('done'); /* no stray bar while waiting */
+      cursor.style.opacity='';cursor.style.animation='';}
+    const charToSpan=[];[...text].forEach((ch,i)=>{if(ch!==' ')charToSpan.push(i);});
+    function place(n){const shown=charToSpan.filter(i=>i<n).length;
+      if(!cursor)return shown;
+      const wr=wrap.getBoundingClientRect(),scale=wr.width/wrap.offsetWidth||1;
+      let x,y;
+      if(shown===0){const r=spans[0].getBoundingClientRect();
+        x=(r.left-wr.left)/scale-cw-3;y=(r.top-wr.top)/scale+(r.height/scale)*.10;}
+      else{const r=spans[shown-1].getBoundingClientRect();
+        x=(r.right-wr.left)/scale+3;y=(r.top-wr.top)/scale+(r.height/scale)*.10;}
+      cursor.style.transform=`translate(${Math.round(x)}px,${Math.round(y)}px)`
+        +(cursor.classList.contains('italic')?' skewX(-14deg)':'');
+      return shown;}
+    place(0);
+    runJob('type'+Math.random(),(text.length/cps)*1000+delay+600,(t,elapsed)=>{
+      const n=Math.max(0,Math.min(text.length,Math.floor((elapsed-delay)/1000*cps)));
+      const shown=place(n);
+      spans.forEach((sp,i)=>sp.classList.toggle('on',i<shown));
+      if(cursor){
+        if(elapsed>=delay-60)cursor.classList.remove('done');
+        const typing=n>0&&elapsed<delay+((text.length+1)/cps)*1000;
+        cursor.classList.toggle('typing',typing);
+        cursor.classList.toggle('waiting',!typing);
+        if(typing){cursor.style.opacity='1';cursor.style.animation='none';
+          cursor.getAnimations().forEach(a=>a.cancel());} /* kill persisted paused blink */
+        else{cursor.style.opacity='';cursor.style.animation='';}
+        if(elapsed>=delay+((text.length+1)/cps)*1000&&endMode==='hide')
+          cursor.classList.add('done');}});},
+  /* typed display title: per-char spans in an <h1>, italic caret */
+  title(h1,cursor,{delay=950,cps=15}={}){
+    const lines=[...h1.querySelectorAll('.tline')],spans=[];
+    lines.forEach(line=>{line.innerHTML=[...line.dataset.text]
+      .map(ch=>ch===' '?' ':`<span class="tch">${ch}</span>`).join('');
+      spans.push(...line.querySelectorAll('.tch'));});
+    const fs=parseFloat(getComputedStyle(h1).fontSize);
+    cursor.style.width=Math.max(5,fs*.085).toFixed(1)+'px';
+    cursor.style.height=(fs*.92).toFixed(1)+'px';
+    cursor.classList.add('waiting','done');cursor.style.opacity='';cursor.style.animation='';
+    const total=spans.length+1; /* +1 = line-break beat */
+    const firstLineLen=[...lines[0].dataset.text].filter(c=>c!==' ').length;
+    function place(shown){const wr=h1.getBoundingClientRect(),scale=wr.width/h1.offsetWidth||1;
+      const cw=parseFloat(cursor.style.width);let x,y;
+      if(shown===0){const r=spans[0].getBoundingClientRect();
+        x=(r.left-wr.left)/scale-cw-4;y=(r.top-wr.top)/scale+(r.height/scale)*.08;}
+      else{const r=spans[Math.min(shown,spans.length)-1].getBoundingClientRect();
+        x=(r.right-wr.left)/scale+4;y=(r.top-wr.top)/scale+(r.height/scale)*.08;}
+      cursor.style.transform=`translate(${Math.round(x)}px,${Math.round(y)}px) skewX(-14deg)`;}
+    place(0);
+    runJob('titleType',(total/cps)*1000+delay+700,(t,elapsed)=>{
+      const n=Math.max(0,Math.min(total,Math.floor((elapsed-delay)/1000*cps)));
+      const shown=Math.min(spans.length,Math.max(0,n-(n>firstLineLen?1:0)));
+      spans.forEach((sp,i)=>sp.classList.toggle('on',i<shown));place(shown);
+      const typing=elapsed>=delay&&elapsed<delay+((total+1)/cps)*1000;
+      const done=elapsed>=delay+((total+1)/cps)*1000;
+      cursor.classList.toggle('typing',typing);
+      cursor.classList.toggle('waiting',!typing);
+      cursor.classList.toggle('done',elapsed<delay-60||done);
+      if(typing){cursor.style.opacity='1';cursor.style.animation='none';
+        cursor.getAnimations().forEach(a=>a.cancel());}
+      else{cursor.style.opacity='';cursor.style.animation='';}});}
+};
+
+const run=()=>Typewriter.run(document.getElementById('line'),
+  [['solid while typing, ',0],['blink only idle.',1]],
+  {cursor:document.getElementById('cur'),cps:17,delay:350});
+run();document.getElementById('again').onclick=run;
+
+</script></body></html>

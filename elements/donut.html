@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>donut — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: donut.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+</style></head>
+<body><div id="app"><div class="stage"><div class="label title">who are you?</div>
+<canvas id="c"></canvas><button id="again">again</button></div></div>
+<script>
+/* ════════════════ core: clock, jobs, easings ════════════════
+   One rAF job loop drives everything. dur=Infinity = ambient loop.
+   Deterministic render steps performance.now + rAF virtually, so
+   NEVER depend on CSS animations for state that must appear in video
+   (the virtual clock pauses them via WAAPI — see DESIGN.md). */
+const VIDEO=location.search.includes('video');
+if(VIDEO)document.body.classList.add('video'); // BEFORE dotgrid sizes itself
+const DPR=VIDEO?Math.min(3,2.769231*(window.devicePixelRatio||1)):Math.min(3,window.devicePixelRatio||1);
+const DEG=Math.PI/180, TAU=Math.PI*2;
+const easeOut=t=>1-Math.pow(1-t,3);
+const smoother=x=>{x=Math.max(0,Math.min(1,x));return x*x*x*(x*(x*6-15)+10);};
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const jobs={};let rafId=null;
+function runJob(name,dur,draw){jobs[name]={start:performance.now(),dur,draw};
+  if(!rafId)rafId=requestAnimationFrame(tick);}
+function stopJobs(){for(const k in jobs)delete jobs[k];
+  if(rafId)cancelAnimationFrame(rafId);rafId=null;}
+function tick(now){rafId=null;let alive=false;
+  for(const k in jobs){const j=jobs[k];
+    const t=j.dur===Infinity?0:clamp01((now-j.start)/j.dur);
+    j.draw(t,now-j.start);
+    if(j.dur===Infinity||t<1)alive=true;else delete jobs[k];}
+  if(alive)rafId=requestAnimationFrame(tick);}
+
+/* ════════════════ canvas helpers ════════════════ */
+function setupCanvas(cv){ /* parent size, ignores ancestor transforms */
+  const w=cv.parentElement.clientWidth,h=cv.parentElement.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+function fullCanvas(cv){const app=document.getElementById('app');
+  const w=app.clientWidth,h=app.clientHeight;
+  cv.width=w*DPR;cv.height=h*DPR;
+  const g=cv.getContext('2d');g.setTransform(DPR,0,0,DPR,0,0);
+  return{g,w,h};}
+/* placeholder tile art — swap for real imagery (exact 3:2, never squash) */
+function placeholderTile(i){
+  const c=document.createElement('canvas');c.width=240;c.height=160;
+  const g=c.getContext('2d');
+  const hues=[['#1a2436','#2ee6c8'],['#2a1a2e','#ff5ca8'],['#14251c','#b6f34a'],
+              ['#2b1d12','#ff7300'],['#1c1a33','#b79bff'],['#0f2530','#2ee2ff']];
+  const[bg,acc]=hues[i%hues.length];
+  g.fillStyle=bg;g.fillRect(0,0,240,160);
+  g.strokeStyle='rgba(242,242,240,.07)';
+  for(let x=0;x<240;x+=20){g.beginPath();g.moveTo(x,0);g.lineTo(x,160);g.stroke();}
+  for(let y=0;y<160;y+=20){g.beginPath();g.moveTo(0,y);g.lineTo(240,y);g.stroke();}
+  let s=i*37+11;const rnd=()=>{s=(s*16807)%2147483647;return s/2147483647;};
+  g.strokeStyle=acc;g.lineWidth=4;g.lineJoin='round';g.lineCap='round';
+  g.shadowColor=acc;g.shadowBlur=8;g.beginPath();
+  let x=20+rnd()*40,y=120-rnd()*30;g.moveTo(x,y);
+  for(let k=0;k<5;k++){x+=30+rnd()*30;y=Math.max(20,Math.min(140,y+(rnd()-.5)*70));g.lineTo(x,y);}
+  g.stroke();return c;}
+
+const Donut={ /* slices:[{label,value,color}] white labels, padded */
+  run(cv,{slices,size=340}={}){
+    const g=cv.getContext('2d');cv.width=size*DPR;cv.height=size*DPR;
+    cv.style.width=size+'px';cv.style.height=size+'px';
+    g.setTransform(DPR,0,0,DPR,0,0);
+    const cx=size/2,cy=size/2,R=84,total=slices.reduce((s,x)=>s+x.value,0);
+    runJob('donut'+cv.id,2500,t=>{
+      g.clearRect(0,0,size,size);let a=-Math.PI/2;
+      const sweep=smoother(clamp01(t*2500/1400));
+      for(const s of slices){const frac=s.value/total,da=frac*TAU*sweep;
+        g.strokeStyle=s.color;g.lineWidth=30;
+        g.beginPath();g.arc(cx,cy,R,a+.015,a+Math.max(.015,da-.015));g.stroke();
+        if(sweep>.85){const mid=a+frac*TAU/2;
+          const lx=cx+Math.cos(mid)*(R+38),ly=cy+Math.sin(mid)*(R+38);
+          g.fillStyle='#fff';g.font='700 12px "Plus Jakarta Sans"';
+          g.textAlign=Math.cos(mid)>.3?'left':Math.cos(mid)<-.3?'right':'center';
+          const tw=g.measureText(s.label.toUpperCase()).width;
+          const lx2=g.textAlign==='right'?Math.max(lx,tw+4)
+                   :g.textAlign==='left'?Math.min(lx,size-tw-4):lx;
+          g.shadowColor='rgba(0,0,0,.9)';g.shadowBlur=5;
+          g.fillText(s.label.toUpperCase(),lx2,ly+4);g.shadowBlur=0;}
+        a+=frac*TAU;}});}};
+
+const run=()=>Donut.run(document.getElementById('c'),{slices:[
+ {label:'regular',value:28,color:'#ff5ca8'},
+ {label:'weekend',value:24,color:'#2ee6c8'},
+ {label:'wanderer',value:20,color:'#ff7300'},
+ {label:'night owl',value:16,color:'#b79bff'},
+ {label:'explorer',value:12,color:'#b6f34a'}]});
+run();document.getElementById('again').onclick=run;
+
+</script></body></html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>frame-tabs — Dot Matrix element</title>
+<!-- Standalone element demo. Fonts fall back to system-ui here;
+     template.html embeds Bricolage Grotesque + Plus Jakarta Sans.
+     Spec: ../DESIGN.md · Overview: frame-tabs.md -->
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#0a0a0c;--panel:#101013;--frame:#2b2b30;--ink:#f2f2f0;--dim:rgba(242,242,240,.72);
+--orange:#ff7300;--teal:#2ee6c8;--pink:#ff5ca8;--purple:#b79bff;--cyan:#2ee2ff;--lime:#b6f34a}
+body{background:#050506;display:flex;align-items:center;justify-content:center;min-height:100dvh;
+font-family:'Plus Jakarta Sans',system-ui,sans-serif;color:var(--ink)}
+#app{container-type:size;position:relative;width:min(100vw,56.25dvh);height:min(100dvh,177.78vw);
+background:var(--bg);overflow:hidden}
+.stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:66px 34px 74px;gap:18px}
+.label.title{font-family:'Bricolage Grotesque',system-ui,sans-serif;font-weight:800;
+font-size:clamp(28px,8.4cqw,38px);line-height:1.05;text-wrap:balance}
+.sub{font-size:14.5px;color:var(--dim);line-height:1.6;max-width:290px;text-wrap:balance}
+button{background:#fff;color:#000;border:none;padding:12px 26px;border-radius:999px;
+font-family:inherit;font-weight:800;font-size:14px;cursor:pointer}
+#frame{position:absolute;inset:30px 12px 14px;border:1.5px solid var(--frame);
+border-radius:14px;z-index:60;pointer-events:none}
+#frame .tab{position:absolute;background:transparent;padding:4px 16px 6px;font-size:12.5px;
+font-weight:700;letter-spacing:.06em;color:var(--ink);white-space:nowrap;
+text-shadow:0 1px 8px rgba(10,10,12,.9),0 0 3px rgba(10,10,12,.9)}
+#frame .tab::before{content:'';position:absolute;left:4px;right:4px;top:50%;height:4px;
+transform:translateY(-50%);background:var(--bg);z-index:-1}
+#frame .tab b{color:var(--orange);font-weight:800}
+#frame .tab.tl{top:-12px;left:18px;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%)}
+#frame .tab.br{bottom:-12px;right:18px;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);
+color:rgba(242,242,240,.82);font-weight:600;font-size:11.5px}</style></head>
+<body><div id="app"><div id="frame"><div class="tab tl">your <b>big</b> title</div>
+<div class="tab br">name — jan/aug</div></div>
+<div class="stage"><div class="label title">frame + tabs</div>
+<p class="sub">angled parallelogram tabs, border knocked out behind text, matching accent colors.</p></div></div>
+<script>
+/* CSS-only element — no JS needed. */
+</script></body></html>
